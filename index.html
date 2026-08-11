@@ -1,0 +1,1370 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>SafeBite | AI Food Allergen Scanner</title>
+  <link rel="icon" type="image/x-icon" href="logo.png">
+  <meta name="description" content="Snap a food label, get instant SAFE / CAUTION / UNSAFE verdict based on your allergy profile." />
+  <meta name="theme-color" content="#176B5B" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;0,9..40,800;1,9..40,400&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            surface: '#FAFCFB',
+            card: '#FFFFFF',
+            ink: '#0F1F1B',
+            muted: '#5B6E68',
+            brand: {
+              DEFAULT: '#176B5B',
+              dark: '#124F44',
+              light: '#BFE3DA',
+              soft: '#EAF6F2'
+            },
+            safe: {
+              DEFAULT: '#176B5B',
+              light: '#DDF3EA',
+              soft: '#EFFAF6'
+            },
+            caution: {
+              DEFAULT: '#F4C95D',
+              dark: '#8A6511',
+              light: '#FDF1D0',
+              soft: '#FFFBF0'
+            },
+            danger: {
+              DEFAULT: '#E76F51',
+              light: '#FBDDD3',
+              soft: '#FDF1EE'
+            },
+            alt: {
+              DEFAULT: '#183B56',
+              light: '#E8F3F8',
+              soft: '#F3F9FC'
+            }
+          },
+          fontFamily: {
+            display: ['"Plus Jakarta Sans"', 'system-ui', 'sans-serif'],
+            sans: ['"DM Sans"', 'system-ui', '-apple-system', 'sans-serif']
+          },
+          boxShadow: {
+            soft: '0 2px 8px -2px rgba(15, 23, 42, 0.06), 0 4px 16px -4px rgba(15, 23, 42, 0.08)',
+            card: '0 1px 3px rgba(15, 23, 42, 0.04), 0 4px 12px -2px rgba(15, 23, 42, 0.06)',
+            elevated: '0 8px 30px -6px rgba(15, 23, 42, 0.12), 0 4px 12px -4px rgba(15, 23, 42, 0.08)',
+            glow: '0 0 0 4px rgba(15, 118, 110, 0.12)'
+          },
+          borderRadius: {
+            '2xl': '1rem',
+            '3xl': '1.25rem',
+            '4xl': '1.5rem'
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    :root {
+      --safe: #176B5B;
+      --caution: #F4C95D;
+      --danger: #E76F51;
+      --brand: #176B5B;
+      --alt: #183B56;
+      --safe-rgb: 23, 107, 91;
+      --caution-rgb: 244, 201, 93;
+      --danger-rgb: 231, 111, 81;
+      --alt-rgb: 24, 59, 86;
+    }
+
+    * { -webkit-tap-highlight-color: transparent; }
+    html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+
+    body {
+      font-family: 'DM Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      background: #FAFCFB;
+      overscroll-behavior-y: none;
+      overflow-x: hidden;
+      width: 100%;
+    }
+
+    /* iOS Safari zooms in on focus if an input's font-size is below 16px */
+    input[type="text"] { font-size: 16px; }
+    @media (min-width: 640px) {
+      input[type="text"] { font-size: 15px; }
+    }
+
+    /* Allow long ingredient/brand strings to wrap instead of overflowing on narrow screens */
+    #ingredientText, #riskList, #alternativesList, #aiExplanation {
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+
+    /* Smooth view transitions */
+    .view-animate {
+      animation: fadeSlideUp 0.4s cubic-bezier(0.16, 1, 0.3, 1) both;
+    }
+    @keyframes fadeSlideUp {
+      from { opacity: 0; transform: translateY(12px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* Verdict banners with soft gradient overlays */
+    .verdict-safe {
+      background: linear-gradient(145deg, #1C7E6B 0%, #124F44 100%);
+      box-shadow: 0 12px 40px -8px rgba(23, 107, 91, 0.4);
+    }
+    .verdict-caution {
+      background: linear-gradient(145deg, #F0BE47 0%, #D9A22C 100%);
+      box-shadow: 0 12px 40px -8px rgba(217, 162, 44, 0.4);
+      color: #4A3407;
+    }
+    .verdict-caution #verdictIcon { border-color: rgba(74, 52, 7, 0.18); background: rgba(255, 255, 255, 0.35); }
+    .verdict-caution #verdictSub { color: rgba(74, 52, 7, 0.75) !important; }
+    .verdict-danger {
+      background: linear-gradient(145deg, #E76F51 0%, #C1523A 100%);
+      box-shadow: 0 12px 40px -8px rgba(231, 111, 81, 0.4);
+    }
+
+    .camera-overlay {
+      box-shadow: inset 0 0 0 2.5px rgba(94, 191, 168, 0.9);
+    }
+
+    .highlight-danger {
+      background: #FBDDD3;
+      color: #9A3B24;
+      font-weight: 700;
+      padding: 2px 6px;
+      border-radius: 6px;
+      box-shadow: inset 0 0 0 1px rgba(231, 111, 81, 0.25);
+    }
+    .highlight-caution {
+      background: #FDF1D0;
+      color: #8A6511;
+      font-weight: 700;
+      padding: 2px 6px;
+      border-radius: 6px;
+      box-shadow: inset 0 0 0 1px rgba(244, 201, 93, 0.35);
+    }
+
+    #video { transform: scaleX(-1); }
+
+    .loading-spinner {
+      border: 3.5px solid #BFE3DA;
+      border-top-color: #176B5B;
+      animation: spin 0.75s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* Scan line */
+    @keyframes scanline {
+      0% { top: 10%; opacity: 0; }
+      12% { opacity: 1; }
+      50% { top: 86%; opacity: 1; }
+      62% { opacity: 0; }
+      100% { top: 10%; opacity: 0; }
+    }
+    .scan-line {
+      position: absolute;
+      left: 8%;
+      right: 8%;
+      height: 2px;
+      background: linear-gradient(90deg, transparent, rgba(94, 191, 168, 0.95), transparent);
+      box-shadow: 0 0 12px rgba(94, 191, 168, 0.6);
+      animation: scanline 2.8s ease-in-out infinite;
+    }
+
+    /* Corner brackets */
+    .corner {
+      position: absolute;
+      width: 28px;
+      height: 28px;
+      border-color: rgba(255, 255, 255, 0.9);
+    }
+    .corner-tl { top: 16px; left: 16px; border-top: 3px solid; border-left: 3px solid; border-radius: 8px 0 0 0; }
+    .corner-tr { top: 16px; right: 16px; border-top: 3px solid; border-right: 3px solid; border-radius: 0 8px 0 0; }
+    .corner-bl { bottom: 16px; left: 16px; border-bottom: 3px solid; border-left: 3px solid; border-radius: 0 0 0 8px; }
+    .corner-br { bottom: 16px; right: 16px; border-bottom: 3px solid; border-right: 3px solid; border-radius: 0 0 8px 0; }
+
+    /* Toast */
+    .toast {
+      transition: all 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    /* Focus rings */
+    input[type="text"]:focus-visible,
+    button:focus-visible,
+    label:focus-within {
+      outline: 2px solid #176B5B;
+      outline-offset: 2px;
+    }
+
+    /* Custom scrollbar for ingredient text */
+    #ingredientText::-webkit-scrollbar { width: 5px; }
+    #ingredientText::-webkit-scrollbar-track { background: #F1F5F9; border-radius: 10px; }
+    #ingredientText::-webkit-scrollbar-thumb { background: #CBD5E1; border-radius: 10px; }
+
+    /* Safe area padding for notched phones */
+    .safe-bottom {
+      padding-bottom: max(1.25rem, env(safe-area-inset-bottom));
+    }
+
+    /* Pulse on capture button */
+    @keyframes softPulse {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(231, 111, 81, 0.35); }
+      50% { box-shadow: 0 0 0 10px rgba(231, 111, 81, 0); }
+    }
+    .capture-pulse {
+      animation: softPulse 1.8s ease-in-out infinite;
+    }
+
+    /* Profile card active indicator */
+    .profile-active {
+      box-shadow: 0 0 0 2px #176B5B, 0 4px 16px -4px rgba(23, 107, 91, 0.25);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .scan-line, .view-animate, .loading-spinner, .capture-pulse { animation: none !important; }
+    }
+
+    /* Better touch targets on mobile */
+    @media (max-width: 640px) {
+      button, label[for], .touch-target {
+        min-height: 44px;
+      }
+    }
+
+    /* Toast sits above the home indicator on notched phones */
+    #toast {
+      bottom: calc(6rem + env(safe-area-inset-bottom));
+      max-width: min(90vw, 22rem);
+    }
+
+    /* Short viewports (small phones, landscape) — keep action buttons on-screen */
+    @media (max-height: 700px) {
+      #viewScanner .aspect-\[3\/4\] {
+        max-height: 40vh;
+      }
+    }
+  </style>
+</head>
+<body class="bg-surface text-ink min-h-screen flex flex-col antialiased">
+
+  <!-- Header -->
+  <header class="bg-white/90 backdrop-blur-xl border-b border-slate-200/80 sticky top-0 z-40">
+    <div class="max-w-lg lg:max-w-5xl mx-auto px-4 sm:px-5 lg:px-8 py-3.5 flex items-center justify-between">
+      <div class="flex items-center gap-3">
+        <div class="w-11 h-11 rounded-2xl flex items-center justify-center text-white text-lg shadow-soft">
+          <img src="logo.png">
+        </div>
+        <div>
+          <h1 class="font-display font-extrabold text-[1.15rem] leading-tight text-ink tracking-tight">SafeBite</h1>
+        </div>
+      </div>
+      <div class="flex items-center gap-2">
+        <button id="btnHistory" class="relative w-11 h-11 rounded-2xl bg-alt-light hover:bg-alt-light/70 flex items-center justify-center transition-all active:scale-95" title="History" aria-label="Scan history">
+          <i class="fas fa-clock-rotate-left text-alt text-base"></i>
+        </button>
+        <button id="btnProfiles" class="relative w-11 h-11 rounded-2xl bg-brand-soft hover:bg-brand-light flex items-center justify-center transition-all active:scale-95" title="Profiles" aria-label="Manage profiles">
+          <i class="fas fa-users text-brand text-base"></i>
+          <span id="activeProfileBadge" class="absolute -top-1 -right-1 min-w-[1.15rem] h-[1.15rem] px-1 bg-brand text-white text-[10px] rounded-full flex items-center justify-center font-bold ring-2 ring-white">1</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="flex-1 max-w-lg lg:max-w-5xl mx-auto w-full px-4 sm:px-5 lg:px-8 py-5 lg:py-8 pb-28">
+
+    <!-- ========== VIEW: PROFILES ========== -->
+    <section id="viewProfiles" class="hidden space-y-6 view-animate">
+      <div>
+        <p class="text-[11px] font-bold text-brand uppercase tracking-[0.16em] mb-1.5">Who's eating?</p>
+        <h2 class="text-2xl sm:text-[1.7rem] font-display font-extrabold text-ink tracking-tight">Allergy Profiles</h2>
+        <p class="text-[15px] text-muted mt-1.5 leading-relaxed">Create profiles for yourself and family members so scans stay personal.</p>
+      </div>
+
+      <div id="profilesList" class="space-y-3 lg:space-y-0 lg:grid lg:grid-cols-2 lg:gap-3"></div>
+
+      <button id="btnAddProfile" class="w-full lg:max-w-sm py-4 rounded-2xl border-2 border-dashed border-brand/40 text-brand font-semibold text-[15px] flex items-center justify-center gap-2.5 hover:bg-brand-soft hover:border-brand transition-all active:scale-[0.98]">
+        <i class="fas fa-plus text-sm"></i> Add New Profile
+      </button>
+
+      <div class="bg-caution-soft border border-caution/20 rounded-2xl p-4 flex gap-3.5">
+        <div class="w-9 h-9 rounded-xl bg-caution-light flex items-center justify-center shrink-0">
+          <i class="fas fa-triangle-exclamation text-caution-dark text-sm"></i>
+        </div>
+        <div>
+          <p class="font-display font-bold text-sm text-ink">Medical disclaimer</p>
+          <p class="text-[13px] text-muted mt-0.5 leading-relaxed">Always double-check physical packaging for life-threatening allergies. This tool is informational only.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ========== VIEW: PROFILE EDITOR ========== -->
+    <section id="viewProfileEditor" class="hidden space-y-6 view-animate">
+      <div class="flex items-center gap-3">
+        <button id="btnBackFromEditor" class="w-10 h-10 rounded-xl bg-slate-100 hover:bg-slate-200 flex items-center justify-center transition active:scale-95" aria-label="Back">
+          <i class="fas fa-arrow-left text-ink text-sm"></i>
+        </button>
+        <h2 class="text-xl font-display font-extrabold text-ink tracking-tight" id="editorTitle">Edit Profile</h2>
+      </div>
+
+      <div class="space-y-5 lg:max-w-xl">
+        <div>
+          <label class="block text-[12px] font-bold text-muted uppercase tracking-wider mb-2">Profile Name</label>
+          <input id="profileName" type="text" placeholder="e.g. My Profile, Emma (5yo)"
+                 class="w-full px-4 py-3.5 rounded-2xl border border-slate-200 bg-white text-[15px] placeholder:text-slate-400 focus:ring-4 focus:ring-brand/10 focus:border-brand outline-none transition shadow-sm" />
+        </div>
+
+        <div>
+          <label class="block text-[12px] font-bold text-muted uppercase tracking-wider mb-2.5">Select Allergens</label>
+          <div id="allergenGrid" class="grid grid-cols-2 gap-2.5"></div>
+        </div>
+
+        <div>
+          <label class="block text-[12px] font-bold text-muted uppercase tracking-wider mb-2">Custom / Rare Allergies</label>
+          <input id="customAllergies" type="text" placeholder="e.g. Lupin, Mustard, Sulfites"
+                 class="w-full px-4 py-3.5 rounded-2xl border border-slate-200 bg-white text-[15px] placeholder:text-slate-400 focus:ring-4 focus:ring-brand/10 focus:border-brand outline-none transition shadow-sm" />
+          <p class="text-[12px] text-muted mt-1.5">Separate multiple items with commas</p>
+        </div>
+
+        <div>
+          <label class="block text-[12px] font-bold text-muted uppercase tracking-wider mb-2.5">Severity</label>
+          <div class="grid grid-cols-2 gap-3">
+            <label class="cursor-pointer">
+              <input type="radio" name="severity" value="mild" class="peer sr-only" checked />
+              <div class="py-3.5 px-3 text-center rounded-2xl border-2 border-slate-200 peer-checked:border-caution peer-checked:bg-caution-soft peer-checked:text-amber-800 font-semibold text-[14px] transition-all">
+                <span class="block text-lg mb-0.5">🟡</span>
+                Mild / Intolerance
+              </div>
+            </label>
+            <label class="cursor-pointer">
+              <input type="radio" name="severity" value="severe" class="peer sr-only" />
+              <div class="py-3.5 px-3 text-center rounded-2xl border-2 border-slate-200 peer-checked:border-danger peer-checked:bg-danger-soft peer-checked:text-red-800 font-semibold text-[14px] transition-all">
+                <span class="block text-lg mb-0.5">🔴</span>
+                Severe / Life-threatening
+              </div>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <button id="btnSaveProfile" class="w-full lg:max-w-xl py-4 rounded-2xl bg-brand text-white font-display font-bold text-[16px] tracking-wide shadow-elevated hover:bg-brand-dark transition-all active:scale-[0.98]">
+        Save Profile
+      </button>
+    </section>
+
+    <!-- ========== VIEW: SCANNER ========== -->
+    <section id="viewScanner" class="space-y-4 view-animate lg:max-w-md lg:mx-auto">
+      <!-- Active Profile Chip -->
+      <div class="flex items-center justify-between bg-white rounded-2xl p-3.5 shadow-card border border-slate-100">
+        <div class="flex items-center gap-3">
+          <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-brand-light to-brand-soft text-brand flex items-center justify-center text-sm font-display font-bold" id="chipAvatar">M</div>
+          <div>
+            <p class="text-[10px] font-bold text-muted uppercase tracking-wider">Scanning for</p>
+            <p class="font-semibold text-[15px] text-ink leading-tight" id="chipName">My Profile</p>
+          </div>
+        </div>
+        <button id="btnSwitchProfile" class="text-[13px] font-bold text-brand px-3.5 py-2 rounded-xl bg-brand-soft hover:bg-brand-light transition-all active:scale-95">
+          Switch
+        </button>
+      </div>
+
+      <!-- Camera / Upload Area -->
+      <div class="relative bg-slate-900 rounded-[1.75rem] overflow-hidden aspect-[3/4] max-h-[52vh] sm:max-h-[55vh] shadow-elevated">
+        <video id="video" class="absolute inset-0 w-full h-full object-cover hidden" playsinline muted></video>
+        <canvas id="canvas" class="hidden"></canvas>
+        <img id="previewImg" class="absolute inset-0 w-full h-full object-contain hidden bg-black" alt="Label preview" />
+
+        <div id="cameraPlaceholder" class="absolute inset-0 flex flex-col items-center justify-center text-white p-1 text-center">
+          <div class="w-20 h-20 rounded-full bg-white/10 backdrop-blur-sm border border-white/20 flex items-center justify-center mb-5">
+            <i class="fas fa-camera text-2xl text-white/90"></i>
+          </div>
+          <p class="font-display font-bold text-xl tracking-tight">Scan Ingredient Label</p>
+        </div>
+
+        <!-- Overlay guides -->
+        <div id="scanOverlay" class="absolute inset-0 pointer-events-none hidden">
+          <div class="corner corner-tl"></div>
+          <div class="corner corner-tr"></div>
+          <div class="corner corner-bl"></div>
+          <div class="corner corner-br"></div>
+          <div class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[86%] h-[38%] rounded-2xl camera-overlay overflow-hidden">
+            <div class="scan-line"></div>
+          </div>
+          <p class="absolute bottom-5 left-4 right-4 text-center text-white text-[11px] font-semibold tracking-wide bg-black/55 backdrop-blur-sm py-2 rounded-full">
+            Align ingredients text inside the box
+          </p>
+        </div>
+      </div>
+
+      <!-- Action Buttons -->
+      <div class="grid grid-cols-2 gap-3">
+        <button id="btnStartCamera" class="py-3.5 rounded-2xl bg-brand text-white font-semibold text-[15px] flex items-center justify-center gap-2.5 shadow-soft hover:bg-brand-dark transition-all active:scale-[0.98]">
+          <i class="fas fa-video text-sm"></i> Live Camera
+        </button>
+        <label class="py-3.5 rounded-2xl bg-white border border-slate-200 font-semibold text-[15px] flex items-center justify-center gap-2.5 cursor-pointer hover:bg-slate-50 transition-all active:scale-[0.98] text-ink shadow-sm">
+          <i class="fas fa-image text-brand text-sm"></i> Upload Photo
+          <input type="file" id="fileInput" accept="image/*" capture="environment" class="hidden" />
+        </label>
+      </div>
+
+      <button id="btnCapture" class="hidden w-full py-4 rounded-2xl bg-white text-ink font-display font-bold text-[16px] border-2 border-slate-200 shadow-elevated capture-pulse active:scale-[0.98] transition-all">
+        <span class="inline-flex items-center gap-2.5">
+          <span class="w-3.5 h-3.5 rounded-full bg-danger"></span>
+          Capture Label
+        </span>
+      </button>
+
+      <button id="btnAnalyze" class="hidden w-full py-4 rounded-2xl bg-brand text-white font-display font-bold text-[16px] tracking-wide shadow-elevated hover:bg-brand-dark transition-all active:scale-[0.98]">
+        <i class="fas fa-wand-magic-sparkles mr-2"></i> Check Ingredients
+      </button>
+
+      <button id="btnRetake" class="hidden w-full py-3 rounded-2xl text-muted font-medium text-[14px] hover:text-ink hover:bg-slate-100 transition-all">
+        <i class="fas fa-rotate-left mr-1.5"></i> Retake / Choose Another
+      </button>
+    </section>
+
+    <!-- ========== VIEW: HISTORY ========== -->
+    <section id="viewHistory" class="hidden space-y-6 view-animate">
+      <div class="flex items-center gap-3">
+        <button id="btnBackFromHistory" class="w-10 h-10 rounded-xl bg-slate-100 hover:bg-slate-200 flex items-center justify-center transition active:scale-95" aria-label="Back">
+          <i class="fas fa-arrow-left text-ink text-sm"></i>
+        </button>
+        <div>
+          <h2 class="text-xl font-display font-extrabold text-ink tracking-tight">Scan History</h2>
+          <p class="text-[12px] text-muted -mt-0.5" id="historySubtext">Recent products you've scanned</p>
+        </div>
+      </div>
+
+      <div id="historyList" class="space-y-3"></div>
+
+      <div id="historyEmpty" class="hidden flex flex-col items-center text-center py-14 px-6">
+        <div class="w-16 h-16 rounded-full bg-alt-light flex items-center justify-center mb-4">
+          <i class="fas fa-clock-rotate-left text-alt text-xl"></i>
+        </div>
+        <p class="font-display font-bold text-ink text-[15px]">No scans yet</p>
+        <p class="text-[13px] text-muted mt-1.5 max-w-xs leading-relaxed">Products you scan will show up here so you can revisit past results.</p>
+      </div>
+
+      <button id="btnClearHistory" class="hidden w-full py-3 rounded-2xl text-muted font-medium text-[14px] hover:text-danger hover:bg-danger-soft transition-all">
+        <i class="fas fa-trash-can mr-1.5"></i> Clear History
+      </button>
+    </section>
+
+    <!-- ========== VIEW: RESULTS ========== -->
+    <section id="viewResults" class="hidden space-y-5 view-animate">
+      <!-- Verdict Banner -->
+      <div id="verdictBanner" class="rounded-[1.75rem] p-6 sm:p-7 text-white text-center">
+        <div id="verdictIcon" class="mx-auto w-[4.5rem] h-[4.5rem] rounded-full border-[3px] border-white/30 bg-white/15 backdrop-blur-sm flex items-center justify-center text-4xl mb-3.5 -rotate-3">🟢</div>
+        <h2 class="text-3xl sm:text-[2.1rem] font-display font-extrabold tracking-tight" id="verdictText">SAFE</h2>
+        <p class="text-white/85 mt-1.5 text-[14px] leading-relaxed max-w-xs mx-auto" id="verdictSub">No matching allergens detected</p>
+      </div>
+
+      <!-- Confidence & Health Score -->
+      <div class="grid grid-cols-2 gap-3" style="display: none;">
+        <div class="bg-white rounded-2xl p-4 shadow-card border border-slate-100 text-center">
+          <p class="text-[10px] font-bold text-muted uppercase tracking-widest mb-1">Confidence</p>
+          <p class="text-2xl font-display font-extrabold text-brand" id="confidenceScore">—</p>
+        </div>
+        <div class="bg-white rounded-2xl p-4 shadow-card border border-slate-100 text-center relative">
+          <button id="btnHealthInfo" type="button" class="absolute top-2.5 right-2.5 w-6 h-6 rounded-full bg-slate-100 hover:bg-brand-soft text-muted hover:text-brand flex items-center justify-center transition-all" aria-expanded="false" aria-controls="healthBreakdown" title="How is this calculated?">
+            <i class="fas fa-info text-[10px]"></i>
+          </button>
+          <p class="text-[10px] font-bold text-muted uppercase tracking-widest mb-1">Health Score</p>
+          <p class="text-2xl font-display font-extrabold" id="healthScore">—</p>
+        </div>
+      </div>
+
+      <!-- Health Score Breakdown (illustrates how the score is calculated) -->
+      <div id="healthBreakdown" class="hidden bg-white rounded-2xl p-4 sm:p-5 shadow-card border border-slate-100 view-animate">
+        <h3 class="font-display font-bold text-ink mb-1 flex items-center gap-2.5 text-[13px] uppercase tracking-wider">
+          <span class="w-8 h-8 rounded-lg bg-brand-soft flex items-center justify-center">
+            <i class="fas fa-gauge-high text-brand text-sm"></i>
+          </span>
+          How the Health Score works
+        </h3>
+        <p class="text-[12px] text-muted mb-3.5 leading-relaxed">Each factor is scored 0–100 (higher = healthier) and averaged evenly to produce the overall score.</p>
+        <div id="healthBreakdownBars" class="space-y-3"></div>
+        <p id="healthNotes" class="text-[12px] text-muted mt-3.5 pt-3.5 border-t border-slate-100 leading-relaxed"></p>
+      </div>
+
+      <div class="lg:grid lg:grid-cols-2 lg:gap-5 lg:items-start space-y-5 lg:space-y-0">
+        <div class="space-y-5">
+          <!-- Detected Risks -->
+          <div class="bg-white rounded-2xl p-4 sm:p-5 shadow-card border border-slate-100">
+            <h3 class="font-display font-bold text-ink mb-3.5 flex items-center gap-2.5 text-[13px] uppercase tracking-wider">
+              <span class="w-8 h-8 rounded-lg bg-danger-soft flex items-center justify-center">
+                <i class="fas fa-circle-exclamation text-danger text-sm"></i>
+              </span>
+              Detected Risks
+            </h3>
+            <div id="riskList" class="space-y-2.5 text-sm"></div>
+          </div>
+
+          <!-- Allergy-Relevant Ingredients only -->
+          <div class="bg-white rounded-2xl p-4 sm:p-5 shadow-card border border-slate-100">
+            <h3 class="font-display font-bold text-ink mb-1 flex items-center gap-2.5 text-[13px] uppercase tracking-wider">
+              <span class="w-8 h-8 rounded-lg bg-brand-soft flex items-center justify-center">
+                <i class="fas fa-list-ul text-brand text-sm"></i>
+              </span>
+              Ingredients Matching Your Allergies
+            </h3>
+            <p class="text-[12px] text-muted mb-3 leading-relaxed">Only ingredients tied to your selected allergens are shown here — everything else on the label is left out.</p>
+            <div id="ingredientText" class="space-y-2 max-h-64 overflow-y-auto pr-1"></div>
+            <details class="mt-3.5 pt-3.5 border-t border-slate-100">
+              <summary class="text-[12px] font-bold text-brand cursor-pointer select-none">View full scanned ingredient text</summary>
+              <p id="ingredientFullText" class="text-[13px] leading-relaxed text-slate-600 mt-2.5"></p>
+            </details>
+          </div>
+        </div>
+
+        <div class="space-y-5">
+          <!-- AI Explanation -->
+          <div class="bg-white rounded-2xl p-4 sm:p-5 shadow-card border border-slate-100">
+            <h3 class="font-display font-bold text-ink mb-2.5 flex items-center gap-2.5 text-[13px] uppercase tracking-wider">
+              <span class="w-8 h-8 rounded-lg bg-brand-soft flex items-center justify-center">
+                <i class="fas fa-robot text-brand text-sm"></i>
+              </span>
+              AI Explanation
+            </h3>
+            <p id="aiExplanation" class="text-[14px] text-muted leading-relaxed"></p>
+          </div>
+
+          <!-- Safe Alternatives -->
+          <div id="alternativesSection" class="hidden bg-white rounded-2xl p-4 sm:p-5 shadow-card border border-slate-100">
+            <h3 class="font-display font-bold text-ink mb-1 flex items-center gap-2.5 text-[13px] uppercase tracking-wider">
+              <span class="w-8 h-8 rounded-lg bg-alt-light flex items-center justify-center">
+                <i class="fas fa-arrow-right-arrow-left text-alt text-sm"></i>
+              </span>
+              Safer Alternatives
+            </h3>
+            <p class="text-[12px] text-muted mb-3 leading-relaxed">Tap any suggestion to search for the real product and confirm it's currently available.</p>
+            <div id="alternativesList" class="space-y-3"></div>
+          </div>
+        </div>
+      </div>
+
+      <button id="btnScanAgain" class="w-full py-4 rounded-2xl bg-brand text-white font-display font-bold text-[16px] tracking-wide shadow-elevated hover:bg-brand-dark transition-all active:scale-[0.98]">
+        <i class="fas fa-camera mr-2"></i> Scan Another Product
+      </button>
+    </section>
+
+    <!-- ========== VIEW: LOADING ========== -->
+    <section id="viewLoading" class="hidden flex flex-col items-center justify-center py-28 view-animate">
+      <div class="w-16 h-16 loading-spinner rounded-full mb-7"></div>
+      <p class="font-display font-bold text-lg text-ink" id="loadingText">Extracting text…</p>
+      <p class="text-[14px] text-muted mt-2" id="loadingSub">This usually takes 3–8 seconds</p>
+      <div class="mt-8 flex gap-1.5">
+        <span class="w-2 h-2 rounded-full bg-brand/40 animate-pulse" style="animation-delay: 0ms"></span>
+        <span class="w-2 h-2 rounded-full bg-brand/40 animate-pulse" style="animation-delay: 150ms"></span>
+        <span class="w-2 h-2 rounded-full bg-brand/40 animate-pulse" style="animation-delay: 300ms"></span>
+      </div>
+    </section>
+  </main>
+
+  <!-- Footer Disclaimer -->
+  <footer class="bg-white border-t border-slate-200/80 py-3.5 px-4 text-center text-[11px] text-muted font-medium leading-relaxed safe-bottom">
+    SafeBite is an AI-assisted informational tool. Always double-check physical packaging for severe allergies.
+  </footer>
+
+  <!-- Toast -->
+  <div id="toast" class="toast fixed bottom-24 left-1/2 -translate-x-1/2 bg-ink text-white px-5 py-3 rounded-full text-[13px] font-semibold shadow-elevated opacity-0 pointer-events-none z-50 max-w-[90vw] text-center"></div>
+
+  <script>
+    // ============================================================
+    // CONFIG
+    // ============================================================
+    const GEMINI_API_KEY = "AQ.Ab8RN6KVJ2ciaG1xP3DmR1YG2aVa-GVw_EcL2XGK2kRXLDMJng";
+    // Google AI Studio auth key → use Generative Language API (NOT aiplatform)
+    // gemini-flash-lite-latest is currently available on free tier for this key
+    const GEMINI_MODEL = "gemini-flash-lite-latest";
+    const GEMINI_URL = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
+
+    const MAJOR_ALLERGENS = [
+      { id: "peanuts", label: "Peanuts", icon: "🥜" },
+      { id: "tree_nuts", label: "Tree Nuts", icon: "🌰" },
+      { id: "milk", label: "Milk / Dairy", icon: "🥛" },
+      { id: "eggs", label: "Eggs", icon: "🥚" },
+      { id: "wheat", label: "Wheat / Gluten", icon: "🌾" },
+      { id: "soy", label: "Soy", icon: "🫘" },
+      { id: "fish", label: "Fish", icon: "🐟" },
+      { id: "shellfish", label: "Shellfish", icon: "🦐" },
+      { id: "sesame", label: "Sesame", icon: "🌱" }
+    ];
+
+    // ============================================================
+    // STATE
+    // ============================================================
+    let state = {
+      profiles: [],
+      activeProfileId: null,
+      currentImage: null,      // base64 or blob url
+      stream: null,
+      editingProfileId: null,
+      lastResult: null
+    };
+
+    // ============================================================
+    // DOM REFERENCES
+    // ============================================================
+    const $ = (sel) => document.querySelector(sel);
+    const $$ = (sel) => document.querySelectorAll(sel);
+
+    const views = {
+      profiles: $("#viewProfiles"),
+      editor: $("#viewProfileEditor"),
+      scanner: $("#viewScanner"),
+      results: $("#viewResults"),
+      loading: $("#viewLoading"),
+      history: $("#viewHistory")
+    };
+
+    const HISTORY_KEY = "nutriSafety_history_v1";
+    const HISTORY_LIMIT = 20;
+
+    // ============================================================
+    // STORAGE
+    // ============================================================
+    function loadState() {
+      try {
+        const raw = localStorage.getItem("nutriSafety_v1");
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          state.profiles = parsed.profiles || [];
+          state.activeProfileId = parsed.activeProfileId || null;
+        }
+      } catch (e) { console.warn(e); }
+
+      if (state.profiles.length === 0) {
+        // create default profile
+        const def = {
+          id: crypto.randomUUID(),
+          name: "My Profile",
+          allergens: [],
+          custom: "",
+          severity: "mild",
+          createdAt: Date.now()
+        };
+        state.profiles.push(def);
+        state.activeProfileId = def.id;
+        saveState();
+      }
+      if (!state.activeProfileId) state.activeProfileId = state.profiles[0].id;
+    }
+
+    function saveState() {
+      localStorage.setItem("nutriSafety_v1", JSON.stringify({
+        profiles: state.profiles,
+        activeProfileId: state.activeProfileId
+      }));
+    }
+
+    function getActiveProfile() {
+      return state.profiles.find(p => p.id === state.activeProfileId) || state.profiles[0];
+    }
+
+    // ============================================================
+    // SCAN HISTORY
+    // ============================================================
+    function loadHistory() {
+      try {
+        const raw = localStorage.getItem(HISTORY_KEY);
+        return raw ? JSON.parse(raw) : [];
+      } catch (e) {
+        console.warn(e);
+        return [];
+      }
+    }
+
+    function saveHistoryList(list) {
+      try {
+        localStorage.setItem(HISTORY_KEY, JSON.stringify(list));
+      } catch (e) {
+        console.warn("Could not save history (storage full?)", e);
+      }
+    }
+
+    // Downscale the captured/uploaded image to a small thumbnail so history stays light in localStorage
+    function makeThumbnail(dataUrl, maxDim = 160) {
+      return new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+          let w = img.width, h = img.height;
+          const ratio = Math.min(maxDim / w, maxDim / h, 1);
+          w = Math.round(w * ratio);
+          h = Math.round(h * ratio);
+          const canvas = document.createElement("canvas");
+          canvas.width = w;
+          canvas.height = h;
+          canvas.getContext("2d").drawImage(img, 0, 0, w, h);
+          resolve(canvas.toDataURL("image/jpeg", 0.6));
+        };
+        img.onerror = () => resolve(null);
+        img.src = dataUrl;
+      });
+    }
+
+    async function addToHistory(result, ocrText, profile, imageDataUrl) {
+      const thumbnail = imageDataUrl ? await makeThumbnail(imageDataUrl) : null;
+      const entry = {
+        id: crypto.randomUUID(),
+        timestamp: Date.now(),
+        productName: result.product_name || "Scanned Product",
+        verdict: result.verdict,
+        confidence: result.confidence,
+        profileName: profile.name,
+        matchedAllergens: result.matched_allergens || [],
+        thumbnail,
+        result,
+        ocrText
+      };
+      let list = loadHistory();
+      list.unshift(entry);
+      if (list.length > HISTORY_LIMIT) list = list.slice(0, HISTORY_LIMIT);
+      saveHistoryList(list);
+    }
+
+    function relativeTime(ts) {
+      const diff = Date.now() - ts;
+      const mins = Math.round(diff / 60000);
+      if (mins < 1) return "Just now";
+      if (mins < 60) return `${mins}m ago`;
+      const hrs = Math.round(mins / 60);
+      if (hrs < 24) return `${hrs}h ago`;
+      const days = Math.round(hrs / 24);
+      if (days < 7) return `${days}d ago`;
+      return new Date(ts).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    }
+
+    function verdictBadgeClasses(verdict) {
+      if (verdict === "SAFE") return { pill: "bg-safe-soft text-safe border border-safe/20", icon: "🟢" };
+      if (verdict === "CAUTION") return { pill: "bg-caution-soft text-caution-dark border border-caution/25", icon: "🟡" };
+      return { pill: "bg-danger-soft text-danger border border-danger/20", icon: "🔴" };
+    }
+
+    function renderHistory() {
+      const list = loadHistory();
+      const wrap = $("#historyList");
+      const empty = $("#historyEmpty");
+      const clearBtn = $("#btnClearHistory");
+      const subtext = $("#historySubtext");
+
+      if (!list.length) {
+        wrap.innerHTML = "";
+        empty.classList.remove("hidden");
+        clearBtn.classList.add("hidden");
+        subtext.textContent = "Recent products you've scanned";
+        return;
+      }
+
+      empty.classList.add("hidden");
+      clearBtn.classList.remove("hidden");
+      subtext.textContent = `${list.length} recent scan${list.length !== 1 ? "s" : ""} · most recent first`;
+
+      wrap.innerHTML = list.map((entry, idx) => {
+        const badge = verdictBadgeClasses(entry.verdict);
+        const thumb = entry.thumbnail
+          ? `<img src="${entry.thumbnail}" alt="" class="w-14 h-14 rounded-xl object-cover shrink-0 bg-slate-100" />`
+          : `<div class="w-14 h-14 rounded-xl bg-slate-100 flex items-center justify-center shrink-0 text-slate-400"><i class="fas fa-image text-sm"></i></div>`;
+        return `
+          <button onclick="viewHistoryEntry(${idx})" class="w-full text-left flex items-center gap-3.5 bg-white rounded-2xl p-3.5 shadow-card border border-slate-100 hover:border-brand/30 transition-all active:scale-[0.99]">
+            ${thumb}
+            <div class="flex-1 min-w-0">
+              <div class="flex items-center gap-2">
+                <p class="font-semibold text-[14px] text-ink truncate">${escapeHtml(entry.productName)}</p>
+              </div>
+              <p class="text-[11px] text-muted mt-0.5">${escapeHtml(entry.profileName)} · ${relativeTime(entry.timestamp)}</p>
+            </div>
+            <span class="shrink-0 text-[11px] font-bold px-2.5 py-1 rounded-full flex items-center gap-1 ${badge.pill}">
+              <span>${badge.icon}</span> ${entry.verdict}
+            </span>
+          </button>`;
+      }).join("");
+    }
+
+    window.viewHistoryEntry = (idx) => {
+      const list = loadHistory();
+      const entry = list[idx];
+      if (!entry) return;
+      state.lastResult = { ...entry.result, ocrText: entry.ocrText, profileName: entry.profileName };
+      renderResults(entry.result, entry.ocrText);
+      showView("results");
+    };
+
+    $("#btnHistory") && $("#btnHistory").addEventListener("click", () => showView("history"));
+    $("#btnBackFromHistory") && $("#btnBackFromHistory").addEventListener("click", () => showView("scanner"));
+    $("#btnClearHistory") && $("#btnClearHistory").addEventListener("click", () => {
+      if (!confirm("Clear all scan history? This can't be undone.")) return;
+      saveHistoryList([]);
+      renderHistory();
+      toast("History cleared");
+    });
+
+    // ============================================================
+    // UI HELPERS
+    // ============================================================
+    function showView(name) {
+      Object.values(views).forEach(v => v.classList.add("hidden"));
+      views[name].classList.remove("hidden");
+      if (name === "scanner") updateScannerChip();
+      if (name === "profiles") renderProfilesList();
+      if (name === "history") renderHistory();
+    }
+
+    function toast(msg, duration = 2800) {
+      const t = $("#toast");
+      t.textContent = msg;
+      t.classList.remove("opacity-0");
+      t.classList.add("opacity-100");
+      setTimeout(() => {
+        t.classList.remove("opacity-100");
+        t.classList.add("opacity-0");
+      }, duration);
+    }
+
+    function updateScannerChip() {
+      const p = getActiveProfile();
+      $("#chipName").textContent = p.name;
+      $("#chipAvatar").textContent = p.name.charAt(0).toUpperCase();
+      $("#activeProfileBadge").textContent = state.profiles.length;
+    }
+
+    // ============================================================
+    // PROFILE UI
+    // ============================================================
+    function renderProfilesList() {
+      const list = $("#profilesList");
+      list.innerHTML = state.profiles.map(p => {
+        const allergenCount = p.allergens.length + (p.custom ? p.custom.split(",").filter(Boolean).length : 0);
+        const isActive = p.id === state.activeProfileId;
+        return `
+          <div class="bg-white rounded-2xl p-4 shadow-card border border-slate-100 ${isActive ? 'profile-active' : ''} flex items-center gap-3.5 transition-all">
+            <div class="w-12 h-12 rounded-2xl bg-gradient-to-br from-brand-light to-brand-soft text-brand flex items-center justify-center text-lg font-display font-bold shrink-0">${p.name.charAt(0).toUpperCase()}</div>
+            <div class="flex-1 min-w-0">
+              <p class="font-semibold truncate text-ink text-[15px]">${p.name}</p>
+              <p class="text-[12px] text-muted mt-0.5">${allergenCount} allergen${allergenCount !== 1 ? 's' : ''} · ${p.severity === 'severe' ? '🔴 Severe' : '🟡 Mild'}</p>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              ${isActive ? '<span class="text-[10px] font-bold uppercase tracking-wide bg-brand text-white px-2.5 py-1 rounded-full">Active</span>' :
+                `<button onclick="setActiveProfile('${p.id}')" class="text-[12px] font-bold text-brand px-2.5 py-1.5 rounded-lg hover:bg-brand-soft transition">Use</button>`}
+              <button onclick="editProfile('${p.id}')" class="w-9 h-9 rounded-xl text-muted hover:text-brand hover:bg-brand-soft flex items-center justify-center transition" aria-label="Edit profile"><i class="fas fa-pen text-xs"></i></button>
+              ${state.profiles.length > 1 ? `<button onclick="deleteProfile('${p.id}')" class="w-9 h-9 rounded-xl text-muted hover:text-danger hover:bg-danger-soft flex items-center justify-center transition" aria-label="Delete profile"><i class="fas fa-trash text-xs"></i></button>` : ''}
+            </div>
+          </div>`;
+      }).join("");
+    }
+
+    function renderAllergenGrid(selected = []) {
+      const grid = $("#allergenGrid");
+      grid.innerHTML = MAJOR_ALLERGENS.map(a => {
+        const checked = selected.includes(a.id);
+        return `
+          <label class="cursor-pointer">
+            <input type="checkbox" value="${a.id}" class="peer sr-only" ${checked ? 'checked' : ''} />
+            <div class="flex items-center gap-2 px-3 py-3 rounded-xl border-2 border-slate-200 peer-checked:border-brand peer-checked:bg-brand-soft peer-checked:shadow-glow transition-all text-[13px] font-semibold text-ink">
+              <span class="text-base">${a.icon}</span> <span class="leading-tight">${a.label}</span>
+            </div>
+          </label>`;
+      }).join("");
+    }
+
+    window.setActiveProfile = (id) => {
+      state.activeProfileId = id;
+      saveState();
+      renderProfilesList();
+      updateScannerChip();
+      toast("Profile switched");
+    };
+
+    window.editProfile = (id) => {
+      state.editingProfileId = id;
+      const p = state.profiles.find(x => x.id === id);
+      $("#editorTitle").textContent = "Edit Profile";
+      $("#profileName").value = p.name;
+      $("#customAllergies").value = p.custom || "";
+      $$(`input[name="severity"]`).forEach(r => r.checked = r.value === p.severity);
+      renderAllergenGrid(p.allergens);
+      showView("editor");
+    };
+
+    window.deleteProfile = (id) => {
+      if (!confirm("Delete this profile?")) return;
+      state.profiles = state.profiles.filter(p => p.id !== id);
+      if (state.activeProfileId === id) state.activeProfileId = state.profiles[0].id;
+      saveState();
+      renderProfilesList();
+      toast("Profile deleted");
+    };
+
+    // ============================================================
+    // CAMERA & IMAGE HANDLING
+    // ============================================================
+    async function startCamera() {
+      try {
+        stopCamera();
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
+          audio: false
+        });
+        state.stream = stream;
+        const video = $("#video");
+        video.srcObject = stream;
+        video.classList.remove("hidden");
+        $("#cameraPlaceholder").classList.add("hidden");
+        $("#scanOverlay").classList.remove("hidden");
+        $("#previewImg").classList.add("hidden");
+        $("#btnCapture").classList.remove("hidden");
+        $("#btnAnalyze").classList.add("hidden");
+        $("#btnRetake").classList.add("hidden");
+        $("#btnStartCamera").classList.add("hidden");
+      } catch (err) {
+        console.error(err);
+        toast("Camera access denied or unavailable. Please upload a photo instead.");
+      }
+    }
+
+    function stopCamera() {
+      if (state.stream) {
+        state.stream.getTracks().forEach(t => t.stop());
+        state.stream = null;
+      }
+      $("#video").srcObject = null;
+      $("#video").classList.add("hidden");
+      $("#scanOverlay").classList.add("hidden");
+    }
+
+    function captureFrame() {
+      const video = $("#video");
+      const canvas = $("#canvas");
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      const ctx = canvas.getContext("2d");
+      // mirror back because video is mirrored
+      ctx.translate(canvas.width, 0);
+      ctx.scale(-1, 1);
+      ctx.drawImage(video, 0, 0);
+      const dataUrl = canvas.toDataURL("image/jpeg", 0.92);
+      showPreview(dataUrl);
+      stopCamera();
+    }
+
+    function showPreview(dataUrl) {
+      state.currentImage = dataUrl;
+      const img = $("#previewImg");
+      img.src = dataUrl;
+      img.classList.remove("hidden");
+      $("#cameraPlaceholder").classList.add("hidden");
+      $("#btnCapture").classList.add("hidden");
+      $("#btnAnalyze").classList.remove("hidden");
+      $("#btnRetake").classList.remove("hidden");
+      $("#btnStartCamera").classList.remove("hidden");
+    }
+
+    function resetScanner() {
+      stopCamera();
+      state.currentImage = null;
+      $("#previewImg").classList.add("hidden");
+      $("#previewImg").src = "";
+      $("#cameraPlaceholder").classList.remove("hidden");
+      $("#btnCapture").classList.add("hidden");
+      $("#btnAnalyze").classList.add("hidden");
+      $("#btnRetake").classList.add("hidden");
+      $("#btnStartCamera").classList.remove("hidden");
+      $("#fileInput").value = "";
+    }
+
+    // ============================================================
+    // OCR (Tesseract.js) + PRE-PROCESSING
+    // ============================================================
+    async function runOCR(dataUrl) {
+      // Pre-process: draw to canvas, grayscale + contrast boost
+      const img = new Image();
+      img.src = dataUrl;
+      await new Promise(r => img.onload = r);
+
+      const canvas = document.createElement("canvas");
+      const maxDim = 1600;
+      let w = img.width, h = img.height;
+      if (w > maxDim || h > maxDim) {
+        const ratio = Math.min(maxDim / w, maxDim / h);
+        w = Math.round(w * ratio);
+        h = Math.round(h * ratio);
+      }
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(img, 0, 0, w, h);
+
+      // Grayscale + simple contrast
+      const imageData = ctx.getImageData(0, 0, w, h);
+      const data = imageData.data;
+      const contrast = 1.35;
+      const factor = (259 * (contrast * 255 + 255)) / (255 * (259 - contrast * 255));
+      for (let i = 0; i < data.length; i += 4) {
+        const gray = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+        const val = Math.min(255, Math.max(0, factor * (gray - 128) + 128));
+        data[i] = data[i + 1] = data[i + 2] = val;
+      }
+      ctx.putImageData(imageData, 0, 0);
+
+      const processed = canvas.toDataURL("image/jpeg", 0.95);
+
+      const result = await Tesseract.recognize(processed, "eng", {
+        logger: m => {
+          if (m.status === "recognizing text") {
+            $("#loadingSub").textContent = `OCR progress: ${Math.round(m.progress * 100)}%`;
+          }
+        }
+      });
+
+      return result.data.text.replace(/\s+/g, " ").trim();
+    }
+
+    // ============================================================
+    // GEMINI ANALYSIS
+    // ============================================================
+    async function analyzeWithGemini(ocrText, profile) {
+      const allergenList = [
+        ...profile.allergens.map(id => MAJOR_ALLERGENS.find(a => a.id === id)?.label || id),
+        ...(profile.custom ? profile.custom.split(",").map(s => s.trim()).filter(Boolean) : [])
+      ];
+
+      const prompt = `You are a board-certified food allergen safety expert and clinical nutritionist. Analyze the OCR-extracted ingredient text below and return a careful, well-calibrated safety assessment for the specific user profile given. Think through the ingredient list step by step against the user's allergens before you answer, but output ONLY the final JSON — no reasoning, no markdown fences, no extra commentary.
+
+USER ALLERGY PROFILE:
+- Name: ${profile.name}
+- Allergens to avoid: ${allergenList.join(", ") || "None specified"}
+- Severity: ${profile.severity}
+
+OCR TEXT (extracted by on-device OCR; may contain misreads, merged words, or missing punctuation — read past minor OCR noise rather than dismissing a likely match):
+"""
+${ocrText}
+"""
+
+Return ONLY a valid JSON object with this EXACT structure (no markdown, no trailing commentary, no comments inside the JSON):
+{
+  "product_name": "best-guess short product/brand name from the label text, or \"Scanned Product\" if it can't be determined",
+  "verdict": "SAFE" | "CAUTION" | "UNSAFE",
+  "confidence": 0-100,
+  "matched_allergens": ["list of the user's allergens that were actually found, in the user's own wording"],
+  "risk_details": [
+    { "ingredient": "exact text from label", "maps_to": "user allergen", "reason": "short explanation", "level": "direct" | "trace" | "may_contain" }
+  ],
+  "highlighted_ingredients": [
+    { "text": "exact ingredient phrase from the OCR text", "level": "danger" | "caution" }
+  ],
+  "health_score": 0-100,
+  "health_breakdown": {
+    "sugar": 0-100,
+    "sodium": 0-100,
+    "additives": 0-100,
+    "processing": 0-100
+  },
+  "health_notes": "one short sentence on the biggest health factor visible on the label",
+  "explanation": "2-4 sentence plain language explanation of the verdict for the user, referencing the specific ingredient(s) that drove it",
+  "alternatives": [
+    { "name": "a real, currently-sold product name", "brand": "the real brand that makes it", "why_safe": "short reason this specific product avoids the user's allergen(s)" }
+  ]
+}
+
+CRITICAL RULES:
+- "product_name" should be a short, human-friendly guess (2-6 words) at the product's name/brand based on any title-like text in the OCR (e.g. text in caps near the top, or a recognizable brand). If nothing usable is present, use "Scanned Product".
+- "highlighted_ingredients" must ONLY contain ingredients that are directly relevant to the user's allergens (a match, a likely match, or part of a "may contain" / cross-contamination statement). Do NOT include ordinary ingredients that have nothing to do with the user's allergy profile — omit them entirely rather than marking them "safe". If nothing on the label relates to the user's allergens, return an empty array.
+- Normalize scientific/technical names to their common allergen before matching: casein/whey/lactose→milk, arachis/goober→peanut, gluten/triticum/farina→wheat, albumin→egg, lecithin (soy-derived)→soy unless specified otherwise, crustacean/mollusk→shellfish. Apply the same logic to any custom allergens the user listed.
+- UNSAFE if there is any direct ingredient match to the user's allergens.
+- For "severe" severity, also treat "may contain", "processed in a facility that also processes X", or shared-equipment warnings as UNSAFE, not CAUTION — err on the side of caution.
+- For "mild" severity, treat those same advisory statements as CAUTION rather than UNSAFE.
+- SAFE only if there are no direct matches AND no advisory statements tied to the user's allergens.
+- confidence should reflect OCR text quality and label clarity, not just allergen certainty — lower it when the OCR text looks garbled or incomplete.
+- health_score = average of the four health_breakdown values (each scored 0-100 where 100 is healthiest, based on visible sugar, sodium, additive/preservative load, and degree of processing). If the label doesn't show enough detail for a factor, estimate conservatively around 50 rather than omitting it.
+- alternatives: only when verdict is not SAFE. Suggest 2-3 REAL, well-known, currently-manufactured products/brands that are genuinely free of the user's matched allergen(s) (e.g. actual allergen-free brands in that product category) — never invent a fictional brand or product name. The app will link each suggestion out to a live web search so the user can verify it themselves.
+- Keep all text fields concise and in plain, non-alarmist language appropriate for someone managing a real allergy.`;
+
+      const body = {
+        contents: [{
+          role: "user",
+          parts: [{ text: prompt }]
+        }],
+        generationConfig: {
+          temperature: 0.2,
+          maxOutputTokens: 2048,
+          responseMimeType: "application/json"
+        }
+      };
+
+      const res = await fetch(GEMINI_URL, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": GEMINI_API_KEY
+        },
+        body: JSON.stringify(body)
+      });
+
+      if (!res.ok) {
+        const errText = await res.text();
+        console.error("Gemini error:", errText);
+        let msg = `API error ${res.status}`;
+        try {
+          const errJson = JSON.parse(errText);
+          msg = errJson?.error?.message || msg;
+          if (res.status === 429 || (msg && msg.toLowerCase().includes("quota"))) {
+            msg = "Gemini free-tier quota exceeded. Wait a minute or enable billing in Google AI Studio / Cloud Console.";
+          }
+        } catch (_) {
+          msg += ": " + errText.slice(0, 180);
+        }
+        throw new Error(msg);
+      }
+
+      const data = await res.json();
+      const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!text) throw new Error("Empty response from Gemini");
+
+      // Clean possible markdown fences
+      const cleaned = text.replace(/```json\n?|\n?```/g, "").trim();
+      return JSON.parse(cleaned);
+    }
+
+    // ============================================================
+    // MAIN ANALYZE FLOW
+    // ============================================================
+    async function analyzeImage() {
+      if (!state.currentImage) return;
+
+      const profile = getActiveProfile();
+      if (profile.allergens.length === 0 && !profile.custom) {
+        toast("Please add at least one allergen to your profile first");
+        showView("profiles");
+        return;
+      }
+
+      showView("loading");
+      $("#loadingText").textContent = "Extracting text from label…";
+      $("#loadingSub").textContent = "Running OCR in your browser";
+
+      try {
+        const ocrText = await runOCR(state.currentImage);
+        if (!ocrText || ocrText.length < 10) {
+          throw new Error("Could not read enough text. Try a clearer, closer photo of the ingredients list.");
+        }
+
+        $("#loadingText").textContent = "AI is analyzing allergens…";
+        $("#loadingSub").textContent = "Sending text-only JSON to Gemini";
+
+        const result = await analyzeWithGemini(ocrText, profile);
+        state.lastResult = { ...result, ocrText, profileName: profile.name };
+        renderResults(result, ocrText);
+        showView("results");
+        addToHistory(result, ocrText, profile, state.currentImage);
+      } catch (err) {
+        console.error(err);
+        toast(err.message || "Analysis failed. Please try again.");
+        showView("scanner");
+      }
+    }
+
+    function renderResults(result, ocrText) {
+      const banner = $("#verdictBanner");
+      const icon = $("#verdictIcon");
+      const text = $("#verdictText");
+      const sub = $("#verdictSub");
+
+      banner.className = "rounded-[1.75rem] p-6 sm:p-7 text-white text-center ";
+      if (result.verdict === "SAFE") {
+        banner.classList.add("verdict-safe");
+        icon.textContent = "🟢";
+        text.textContent = "SAFE";
+        sub.textContent = "No matching allergens detected for this profile";
+      } else if (result.verdict === "CAUTION") {
+        banner.classList.add("verdict-caution");
+        icon.textContent = "🟡";
+        text.textContent = "CAUTION";
+        sub.textContent = "Possible traces or uncertain matches found";
+      } else {
+        banner.classList.add("verdict-danger");
+        icon.textContent = "🔴";
+        text.textContent = "UNSAFE";
+        sub.textContent = "Direct allergen match — do not consume";
+      }
+
+      $("#confidenceScore").textContent = (result.confidence || "—") + "%";
+      const hs = result.health_score ?? "—";
+      $("#healthScore").textContent = hs;
+      $("#healthScore").className = "text-2xl font-display font-extrabold " + (hs >= 70 ? "text-safe" : hs >= 40 ? "text-caution-dark" : "text-danger");
+
+      // Health score breakdown — illustrates how the overall score is calculated
+      $("#healthBreakdown").classList.add("hidden");
+      $("#btnHealthInfo").setAttribute("aria-expanded", "false");
+      renderHealthBreakdown(result.health_breakdown, result.health_notes);
+
+      // Risks
+      const riskList = $("#riskList");
+      if (result.risk_details && result.risk_details.length) {
+        riskList.innerHTML = result.risk_details.map(r => `
+          <div class="flex gap-3 items-start p-3.5 rounded-xl ${r.level === 'direct' ? 'bg-danger-soft border border-danger/15' : 'bg-caution-soft border border-caution/15'}">
+            <span class="text-lg leading-none mt-0.5">${r.level === 'direct' ? '🔴' : '🟡'}</span>
+            <div class="min-w-0">
+              <p class="font-semibold text-[14px] text-ink">${escapeHtml(r.ingredient)} → ${escapeHtml(r.maps_to)}</p>
+              <p class="text-[12px] text-muted mt-1 leading-relaxed">${escapeHtml(r.reason)}</p>
+            </div>
+          </div>`).join("");
+      } else {
+        riskList.innerHTML = `<p class="text-[14px] text-muted py-1">No risks detected for the selected allergens.</p>`;
+      }
+
+      // Ingredients matching the user's allergies ONLY — everything else on the label is omitted
+      const ingredientBox = $("#ingredientText");
+      const relevant = (result.highlighted_ingredients || []).filter(h => h.text && h.level !== "safe");
+      if (relevant.length) {
+        ingredientBox.innerHTML = relevant.map(h => `
+          <div class="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl ${h.level === 'danger' ? 'bg-danger-soft border border-danger/15' : 'bg-caution-soft border border-caution/15'}">
+            <span class="text-sm leading-none">${h.level === 'danger' ? '🔴' : '🟡'}</span>
+            <span class="text-[13px] font-semibold ${h.level === 'danger' ? 'text-red-800' : 'text-amber-800'}">${escapeHtml(h.text)}</span>
+          </div>`).join("");
+      } else {
+        ingredientBox.innerHTML = `<p class="text-[13px] text-muted py-1">No ingredients related to your allergies were found on this label.</p>`;
+      }
+      $("#ingredientFullText").textContent = ocrText || "No text extracted";
+
+      $("#aiExplanation").textContent = result.explanation || "No additional explanation provided.";
+
+      // Alternatives — link out to a live web search so the user can confirm each is a real, current product
+      const altSec = $("#alternativesSection");
+      const altList = $("#alternativesList");
+      if (result.verdict !== "SAFE" && result.alternatives?.length) {
+        altSec.classList.remove("hidden");
+        altList.innerHTML = result.alternatives.map(a => {
+          const label = `${a.name || ""}${a.brand ? " " + a.brand : ""}`.trim();
+          const searchUrl = "https://www.google.com/search?q=" + encodeURIComponent(label + " product");
+          return `
+          <a href="${searchUrl}" target="_blank" rel="noopener noreferrer" class="flex gap-3.5 p-3.5 bg-alt-light rounded-xl border border-alt/15 hover:border-alt/40 hover:bg-alt-light/70 transition-all">
+            <div class="w-10 h-10 rounded-xl bg-alt/15 flex items-center justify-center text-alt font-display font-bold shrink-0">${escapeHtml((a.name || "?").charAt(0))}</div>
+            <div class="min-w-0 flex-1">
+              <p class="font-semibold text-[14px] text-ink">${escapeHtml(a.name || "")}${a.brand ? ` · ${escapeHtml(a.brand)}` : ""}</p>
+              <p class="text-[12px] text-muted mt-0.5 leading-relaxed">${escapeHtml(a.why_safe || "")}</p>
+              <p class="text-[11px] font-bold text-alt mt-1.5"><i class="fas fa-magnifying-glass mr-1"></i>Search for this product</p>
+            </div>
+          </a>`;
+        }).join("");
+      } else {
+        altSec.classList.add("hidden");
+      }
+    }
+
+    function renderHealthBreakdown(breakdown, notes) {
+      const wrap = $("#healthBreakdownBars");
+      if (!breakdown || typeof breakdown !== "object") {
+        wrap.innerHTML = `<p class="text-[13px] text-muted">No breakdown available for this label.</p>`;
+        $("#healthNotes").textContent = notes || "";
+        return;
+      }
+      const factors = [
+        { key: "sugar", label: "Sugar", icon: "fa-cube" },
+        { key: "sodium", label: "Sodium", icon: "fa-droplet" },
+        { key: "additives", label: "Additives", icon: "fa-flask" },
+        { key: "processing", label: "Processing Level", icon: "fa-industry" }
+      ];
+      wrap.innerHTML = factors.map(f => {
+        const v = Math.max(0, Math.min(100, Number(breakdown[f.key]) || 0));
+        const color = v >= 70 ? "bg-safe" : v >= 40 ? "bg-caution" : "bg-danger";
+        return `
+          <div>
+            <div class="flex items-center justify-between mb-1">
+              <span class="text-[12px] font-semibold text-ink flex items-center gap-1.5"><i class="fas ${f.icon} text-[10px] text-muted"></i>${f.label}</span>
+              <span class="text-[12px] font-bold text-muted">${v}/100</span>
+            </div>
+            <div class="h-2 rounded-full bg-slate-100 overflow-hidden">
+              <div class="h-full ${color} rounded-full transition-all" style="width:${v}%"></div>
+            </div>
+          </div>`;
+      }).join("");
+      $("#healthNotes").textContent = notes || "";
+    }
+
+    function escapeHtml(str) {
+      if (str === undefined || str === null) return "";
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    // ============================================================
+    // EVENT LISTENERS
+    // ============================================================
+    $("#btnProfiles").addEventListener("click", () => showView("profiles"));
+    $("#btnSwitchProfile").addEventListener("click", () => showView("profiles"));
+    $("#btnAddProfile").addEventListener("click", () => {
+      state.editingProfileId = null;
+      $("#editorTitle").textContent = "New Profile";
+      $("#profileName").value = "";
+      $("#customAllergies").value = "";
+      $$(`input[name="severity"]`)[0].checked = true;
+      renderAllergenGrid([]);
+      showView("editor");
+    });
+    $("#btnBackFromEditor").addEventListener("click", () => showView("profiles"));
+
+    $("#btnSaveProfile").addEventListener("click", () => {
+      const name = $("#profileName").value.trim() || "Unnamed Profile";
+      const allergens = Array.from($$("#allergenGrid input:checked")).map(c => c.value);
+      const custom = $("#customAllergies").value.trim();
+      const severity = document.querySelector('input[name="severity"]:checked').value;
+
+      if (state.editingProfileId) {
+        const p = state.profiles.find(x => x.id === state.editingProfileId);
+        p.name = name; p.allergens = allergens; p.custom = custom; p.severity = severity;
+      } else {
+        const p = {
+          id: crypto.randomUUID(),
+          name, allergens, custom, severity,
+          createdAt: Date.now()
+        };
+        state.profiles.push(p);
+        state.activeProfileId = p.id;
+      }
+      saveState();
+      toast("Profile saved");
+      showView("profiles");
+    });
+
+    $("#btnStartCamera").addEventListener("click", startCamera);
+    $("#btnCapture").addEventListener("click", captureFrame);
+    $("#btnRetake").addEventListener("click", resetScanner);
+    $("#btnAnalyze").addEventListener("click", analyzeImage);
+    $("#btnScanAgain").addEventListener("click", () => {
+      resetScanner();
+      showView("scanner");
+    });
+
+    $("#fileInput").addEventListener("change", (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => showPreview(reader.result);
+      reader.readAsDataURL(file);
+    });
+
+    // ============================================================
+    // INIT
+    // ============================================================
+    loadState();
+    updateScannerChip();
+    showView("scanner");
+
+    // Warn about API key in frontend
+    console.warn("%c⚠️ SECURITY WARNING", "color:red;font-size:16px;font-weight:bold");
+    console.warn("Your Gemini API key is embedded in the frontend JavaScript. Anyone can extract it. For production, move the call to a backend proxy.");
+  </script>
+</body>
+</html>
